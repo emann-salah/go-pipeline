@@ -2,8 +2,9 @@ pipeline {
     agent any
 
     environment {
-        IMAGE_NAME = 'go-pipeline'
-        IMAGE_TAG  = "${env.BUILD_NUMBER}"
+        IMAGE_NAME   = 'go-pipeline'
+        IMAGE_TAG    = "${env.BUILD_NUMBER}"
+        SCANNER_HOME = tool 'sonar-scanner'
     }
 
     stages {
@@ -16,7 +17,24 @@ pipeline {
         stage('Test') {
             steps {
                 sh 'go version'
-                sh 'go test ./... -cover'
+                sh 'go test ./... -coverprofile=coverage.out'
+                sh 'go tool cover -func=coverage.out | tail -n 1'
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                withSonarQubeEnv('sonarqube') {
+                    sh '$SCANNER_HOME/bin/sonar-scanner'
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
             }
         }
 
