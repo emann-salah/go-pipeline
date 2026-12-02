@@ -51,6 +51,8 @@ pipeline {
                         -v /var/run/docker.sock:/var/run/docker.sock \
                         -v trivy-cache:/root/.cache/ \
                         aquasec/trivy:latest image \
+                        --no-progress \
+                        --timeout 20m \
                         --severity HIGH,CRITICAL \
                         --exit-code 0 \
                         $IMAGE_NAME:$IMAGE_TAG
