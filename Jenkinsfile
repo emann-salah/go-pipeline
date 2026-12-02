@@ -2,9 +2,9 @@ pipeline {
     agent any
 
     environment {
-        IMAGE_NAME   = 'go-pipeline'
-        IMAGE_TAG    = "${env.BUILD_NUMBER}"
-        SCANNER_HOME = tool 'sonar-scanner'
+        DOCKERHUB_REPO = 'eman768/go-pipeline'
+        IMAGE_TAG      = "${env.BUILD_NUMBER}"
+        SCANNER_HOME   = tool 'sonar-scanner'
     }
 
     stages {
@@ -40,12 +40,13 @@ pipeline {
 
         stage('Build Image') {
             steps {
-                sh 'docker build -t $IMAGE_NAME:$IMAGE_TAG .'
+                sh 'docker build -t $DOCKERHUB_REPO:$IMAGE_TAG -t $DOCKERHUB_REPO:latest .'
             }
         }
 
         stage('Trivy Scan') {
             steps {
+                // Report: show HIGH and CRITICAL findings, never fails the build
                 sh '''
                     docker run --rm \
                         -v /var/run/docker.sock:/var/run/docker.sock \
@@ -55,7 +56,19 @@ pipeline {
                         --timeout 20m \
                         --severity HIGH,CRITICAL \
                         --exit-code 0 \
-                        $IMAGE_NAME:$IMAGE_TAG
+                        $DOCKERHUB_REPO:$IMAGE_TAG
+                '''
+                // Gate: fail the pipeline if any CRITICAL vulnerability is found
+                sh '''
+                    docker run --rm \
+                        -v /var/run/docker.sock:/var/run/docker.sock \
+                        -v trivy-cache:/root/.cache/ \
+                        aquasec/trivy:latest image \
+                        --no-progress \
+                        --timeout 20m \
+                        --severity CRITICAL \
+                        --exit-code 1 \
+                        $DOCKERHUB_REPO:$IMAGE_TAG
                 '''
             }
         }
@@ -64,7 +77,7 @@ pipeline {
             steps {
                 sh '''
                     docker rm -f smoke-$BUILD_NUMBER || true
-                    docker run -d --name smoke-$BUILD_NUMBER $IMAGE_NAME:$IMAGE_TAG
+                    docker run -d --name smoke-$BUILD_NUMBER $DOCKERHUB_REPO:$IMAGE_TAG
                     sleep 3
                     docker exec smoke-$BUILD_NUMBER wget -qO- http://localhost:3000/health
                 '''
@@ -72,6 +85,25 @@ pipeline {
             post {
                 always {
                     sh 'docker rm -f smoke-$BUILD_NUMBER || true'
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
+                                                  usernameVariable: 'DH_USER',
+                                                  passwordVariable: 'DH_PASS')]) {
+                    sh '''
+                        echo "$DH_PASS" | docker login -u "$DH_USER" --password-stdin
+                        docker push $DOCKERHUB_REPO:$IMAGE_TAG
+                        docker push $DOCKERHUB_REPO:latest
+                    '''
+                }
+            }
+            post {
+                always {
+                    sh 'docker logout || true'
                 }
             }
         }
